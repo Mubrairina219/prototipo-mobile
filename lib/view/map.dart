@@ -8,6 +8,7 @@ import 'package:prototipo/viewmodel/map_viewmodel.dart';
 import 'package:prototipo/view/wearable/watch.dart';
 import 'package:prototipo/viewmodel/login_viewmodel.dart';
 import 'package:prototipo/main.dart';
+import 'package:prototipo/view/chat_ia.dart';
 
 class MapScreen extends StatefulWidget {
 
@@ -101,16 +102,19 @@ class _MapScreenState extends State<MapScreen> {
 
     // Escucha cambios del mapa
 
-    _viewModel.addListener(() {
+_viewModel.addListener(() {
+  if (!mounted) return;
+
+  setState(() {});
+
+  if (!_centrado &&
+      _viewModel.ubicacionUsuario != null) {
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
 
       if (!mounted) return;
 
-      setState(() {});
-
-      // Centrar una sola vez
-
-      if (!_centrado &&
-          _viewModel.ubicacionUsuario != null) {
+      try {
 
         _mapController.move(
           _viewModel.ubicacionUsuario!,
@@ -118,8 +122,17 @@ class _MapScreenState extends State<MapScreen> {
         );
 
         _centrado = true;
+
+      } catch (e) {
+
+        debugPrint(
+          "No se pudo mover el mapa todavía: $e",
+        );
       }
     });
+  }
+}
+);
 
     _cargarMapa();
   }
@@ -624,6 +637,155 @@ void _confirmarEliminarCuenta() {
       );
     },
   );
+}
+
+Future<void> _procesarResultadoIA(
+  Map<String, dynamic> resultado,
+) async {
+  if (resultado["mostrarRuta"] != true) {
+    return;
+  }
+
+  final idRuta = int.tryParse(
+    resultado["idRuta"]?.toString() ?? "",
+  );
+
+  if (idRuta == null) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          "No se encontró el ID de la ruta.",
+        ),
+      ),
+    );
+
+    return;
+  }
+
+  final nombreRuta =
+      resultado["nombreRuta"]?.toString() ?? "Ruta";
+
+  try {
+    // ==========================================================
+    // OBTENER Y DIBUJAR RUTA
+    // ==========================================================
+
+    await _viewModel.obtenerRutaPorId(
+      idRuta,
+      nombreRuta,
+    );
+
+    // ==========================================================
+    // OBTENER HORARIOS
+    // ==========================================================
+
+    await _viewModel.obtenerHorariosRuta(
+      idRuta,
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    // ==========================================================
+    // VERIFICAR RUTA
+    // ==========================================================
+
+    if (_viewModel.puntosRuta.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "No se pudieron obtener los puntos de la ruta.",
+          ),
+        ),
+      );
+
+      return;
+    }
+
+    // ==========================================================
+    // CALCULAR LÍMITES DE LA RUTA
+    // ==========================================================
+
+    double minLat =
+        _viewModel.puntosRuta.first.latitude;
+
+    double maxLat =
+        _viewModel.puntosRuta.first.latitude;
+
+    double minLng =
+        _viewModel.puntosRuta.first.longitude;
+
+    double maxLng =
+        _viewModel.puntosRuta.first.longitude;
+
+    for (final punto
+        in _viewModel.puntosRuta) {
+      if (punto.latitude < minLat) {
+        minLat = punto.latitude;
+      }
+
+      if (punto.latitude > maxLat) {
+        maxLat = punto.latitude;
+      }
+
+      if (punto.longitude < minLng) {
+        minLng = punto.longitude;
+      }
+
+      if (punto.longitude > maxLng) {
+        maxLng = punto.longitude;
+      }
+    }
+
+    // ==========================================================
+    // CENTRO DE LA RUTA
+    // ==========================================================
+
+    final centro = LatLng(
+      (minLat + maxLat) / 2,
+      (minLng + maxLng) / 2,
+    );
+
+    // ==========================================================
+    // CENTRO Y AJUSTE DEL MAPA A LA RUTA
+    // ==========================================================
+
+final bounds = LatLngBounds(
+  LatLng(minLat, minLng),
+  LatLng(maxLat, maxLng),
+);
+
+_mapController.fitCamera(
+  CameraFit.bounds(
+    bounds: bounds,
+    padding: const EdgeInsets.all(50),
+    maxZoom: 15,
+  ),
+);
+
+setState(() {});
+
+    setState(() {});
+  } catch (e) {
+    debugPrint(
+      "Error mostrando ruta desde IA: $e",
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          "No se pudo mostrar la ruta en el mapa.",
+        ),
+      ),
+    );
+  }
 }
 
   // =====================================
@@ -1169,7 +1331,7 @@ Future<void> _mostrarInfoParada(
     title: Row(
       children: [
         const Icon(
-          Icons.location_on,
+          Icons.person_pin_circle,
           color: Colors.redAccent,
         ),
         const SizedBox(width: 8),
@@ -1517,12 +1679,13 @@ Widget build(BuildContext context) {
 
 MarkerLayer(
   markers: [
-    // ==========================
-    // USUARIO
-    // ==========================
+    // ============================================================
+    // MARCADOR DE LA UBICACIÓN DEL USUARIO
+    // ============================================================
+
     if (position != null)
       Marker(
-        point: position,
+        point: position!,
         width: 40,
         height: 40,
         child: const Icon(
@@ -1532,116 +1695,216 @@ MarkerLayer(
         ),
       ),
 
-    // ==========================
-    // PARADAS (SIN CAJA)
-    // ==========================
+    // ============================================================
+    // MARCADORES DE PARADAS
+    // ============================================================
+
     ..._viewModel.paradas.map(
-      (p) => Marker(
-        point: LatLng(p.latitud, p.longitud),
-        width: 35,
-        height: 35,
-        child: GestureDetector(
-          onTap: () => _mostrarInfoParada(p),
-          child: const Icon(
-            Icons.directions_bus,
-            color: Colors.blueAccent,
-            size: 28,
+      (p) {
+        debugPrint(
+          "DIBUJANDO PARADA: "
+          "${p.id} - ${p.nombre} "
+          "(${p.latitud}, ${p.longitud})",
+        );
+
+        return Marker(
+          point: LatLng(
+            p.latitud,
+            p.longitud,
           ),
-        ),
-      ),
+          width: 50,
+          height: 50,
+          child: GestureDetector(
+            onTap: () {
+              _mostrarInfoParada(p);
+            },
+            child: const Icon(
+              Icons.directions_bus,
+              color: Colors.blue,
+              size: 32,
+            ),
+          ),
+        );
+      },
     ),
 
-    // ==========================
-    // HORARIOS (RELOJ CON BADGE)
-    // ==========================
-    ...horariosPorParada.entries.map((entry) {
-      final coords = entry.key.split(",");
-      final lat = double.parse(coords[0]);
-      final lng = double.parse(coords[1]);
-      final lista = entry.value;
+    // ============================================================
+    // MARCADORES DE HORARIOS
+    // ============================================================
 
-      return Marker(
-        point: LatLng(lat, lng),
-        width: 60,
-        height: 60,
-        child: GestureDetector(
-          onTap: () {
-            showDialog(
-              context: context,
-              builder: (_) => AlertDialog(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                title: const Row(
-                  children: [
-                    Icon(Icons.schedule, color: Colors.blueAccent),
-                    SizedBox(width: 10),
-                    Text("Horarios"),
-                  ],
-                ),
-                content: SizedBox(
-                  width: 250,
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: lista.map((h) {
-                      return ListTile(
-                        dense: true,
-                        leading: const Icon(
-                          Icons.access_time,
-                          color: Colors.blueAccent,
-                          size: 18,
+    ...horariosPorParada.entries.map(
+      (entry) {
+        final coords = entry.key.split(",");
+
+        if (coords.length != 2) {
+          return const Marker(
+            point: LatLng(0, 0),
+            width: 0,
+            height: 0,
+            child: SizedBox.shrink(),
+          );
+        }
+
+        final lat = double.tryParse(coords[0]);
+        final lng = double.tryParse(coords[1]);
+
+        if (lat == null || lng == null) {
+          return const Marker(
+            point: LatLng(0, 0),
+            width: 0,
+            height: 0,
+            child: SizedBox.shrink(),
+          );
+        }
+
+        final lista = entry.value;
+
+        return Marker(
+          point: LatLng(lat, lng),
+          width: 60,
+          height: 60,
+          child: GestureDetector(
+onTap: () {
+  showDialog(
+    context: context,
+    builder: (context) {
+      return AlertDialog(
+        title: const Row(
+          children: [
+            Icon(
+              Icons.access_time,
+              color: Colors.deepPurple,
+            ),
+            SizedBox(width: 8),
+            Text(
+              "Horarios",
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+
+        content: SizedBox(
+          width: double.maxFinite,
+          child: lista.isEmpty
+              ? const Text(
+                  "No hay horarios disponibles.",
+                )
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: lista.length,
+                  separatorBuilder: (context, index) =>
+                      const Divider(),
+
+                  itemBuilder: (context, index) {
+                    final horario = lista[index];
+
+                    // ==================================================
+                    // OBTENER NOMBRE Y HORA
+                    // ==================================================
+
+                    String nombre = "";
+                    String hora = "";
+
+                    if (horario is Map) {
+                      nombre =
+                          horario["nombre"]?.toString() ??
+                          horario["ruta"]?.toString() ??
+                          "";
+
+                      hora =
+                          horario["hora"]?.toString() ??
+                          "";
+                    }
+
+                    // ==================================================
+                    // MOSTRAR SOLO INFORMACIÓN ÚTIL
+                    // ==================================================
+
+                    return ListTile(
+                      contentPadding:
+                          const EdgeInsets.symmetric(
+                        horizontal: 4,
+                      ),
+
+                      leading: const Icon(
+                        Icons.directions_bus,
+                        color: Colors.deepPurple,
+                      ),
+
+                      title: Text(
+                        nombre,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
                         ),
-                        title: Text(
-                          h['hora'].toString().substring(0, 5),
+                      ),
+
+                      subtitle: Text(
+                        hora,
+                        style: const TextStyle(
+                          fontSize: 14,
                         ),
-                        subtitle: Text(h['nombre'].toString()),
-                      );
-                    }).toList(),
+                      ),
+                    );
+                  },
+                ),
+        ),
+
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+            },
+            child: const Text("Cerrar"),
+          ),
+        ],
+      );
+    },
+  );
+},
+
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.directions_bus,
+                  color: Colors.deepPurple,
+                  size: 24,
+                ),
+
+                const SizedBox(height: 3),
+
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black26,
+                        blurRadius: 3,
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.access_time,
+                    size: 14,
+                    color: Colors.black87,
                   ),
                 ),
-              ),
-            );
-          },
-
-          // 🔥 BADGE DE RELOJ (VISIBLE PERO LIMPIO)
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.directions_bus,
-                color: Colors.deepPurple,
-                size: 24,
-              ),
-              const SizedBox(height: 3),
-
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 2,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Colors.black26,
-                      blurRadius: 3,
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.access_time,
-                  size: 14,
-                  color: Colors.black87,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
-    }),
+        );
+      },
+    ),
   ],
-)
+),
   ],
 ),
 // =====================================
@@ -1688,45 +1951,60 @@ Positioned(
         // IA PREMIUM
         // ==========================
 
-        Tooltip(
+      Tooltip(
 
-          message:
-              _planActual == "premium"
-                  ? "Asistente IA"
-                  : "Disponible solo para Premium",
+        message:
+          _planActual == "premium"
+            ? "Asistente IA"
+            : "Disponible solo para Premium",
 
           child: FloatingActionButton.small(
 
-            heroTag: "ia",
+          heroTag: "ia",
 
-            elevation: 0,
+          elevation: 0,
 
-            backgroundColor:
-                _planActual == "premium"
-                    ? Colors.amber
-                    : Colors.grey.shade400,
+          backgroundColor:
+            _planActual == "premium"
+              ? Colors.amber
+              : Colors.grey.shade400,
 
-            onPressed:
-                _planActual == "premium"
+          onPressed:
+    _planActual == "premium"
+        ? () async {
+            final resultado =
+                await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) =>
+                    ChatIAScreen(
+                  idUsuario:
+                      widget.idUsuario,
+                  latitud:
+                      _viewModel
+                          .ubicacionUsuario
+                          ?.latitude,
+                  longitud:
+                      _viewModel
+                          .ubicacionUsuario
+                          ?.longitude,
+                ),
+              ),
+            );
 
-                    ? () {
+            if (!mounted) {
+              return;
+            }
 
-                        ScaffoldMessenger.of(
-                          context,
-                        ).showSnackBar(
+            if (resultado is Map<String, dynamic>) {
+              await _procesarResultadoIA(
+                resultado,
+              );
+            }
+          }
+        : null,
 
-                          const SnackBar(
-
-                            content: Text(
-                              "Asistente IA activado",
-                            ),
-                          ),
-                        );
-                      }
-
-                    : null,
-
-            child: const Icon(
+              child: const Icon(
 
               Icons.auto_awesome,
 

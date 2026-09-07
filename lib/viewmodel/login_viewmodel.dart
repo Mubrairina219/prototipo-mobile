@@ -14,12 +14,14 @@ class LoginViewModel extends ChangeNotifier {
   String plan = "free";
 
   final String API_URL = "http://localhost/api_prototipo";
+  
+  //"http://localhost/api_prototipo"
 
 
 
   // ================= LOGIN =================
 
-  Future<bool> login(
+ Future<bool> login(
   String userEmail,
   String password,
 ) async {
@@ -44,50 +46,78 @@ class LoginViewModel extends ChangeNotifier {
 
   try {
 
+    final url = "${API_URL}/login.php";
+
+
+    final body = jsonEncode({
+      "email": userEmail.trim(),
+      "password": password.trim(),
+    });
+
+
     final response =
         await http.post(
-
-      Uri.parse("${API_URL}/login.php"),
-
+      Uri.parse(url),
       headers: {
         "Content-Type":
             "application/json; charset=UTF-8",
       },
-
-      body: jsonEncode({
-
-        "email":
-            userEmail.trim(),
-
-        "password":
-            password.trim(),
-      }),
+      body: body,
     );
 
-    final data =
-        jsonDecode(response.body);
+
+    // Verificar si el servidor respondió correctamente
+    if (response.statusCode != 200) {
+
+      print(
+        "ERROR LOGIN: El servidor respondió con código HTTP ${response.statusCode}",
+      );
+
+      error =
+          "Error del servidor: ${response.statusCode}";
+
+      return false;
+    }
+
+    // Intentar convertir la respuesta a JSON
+    late Map<String, dynamic> data;
+
+    try {
+
+      data = jsonDecode(response.body);
+
+    } catch (jsonError) {
+
+      error =
+          "Respuesta inválida del servidor";
+
+      return false;
+    }
 
     if (data["success"] == true) {
 
-  idUsuario =
-    int.tryParse(
-      data["id"].toString(),
-    ) ?? 0;
+      print("LOGIN: Inicio de sesión exitoso");
 
-nombre =
-    data["nombre"]
-        ?.toString() ?? "";
+      idUsuario =
+          int.tryParse(
+            data["id"].toString(),
+          ) ?? 0;
 
-email =
-    data["email"]
-        ?.toString() ?? "";
+      nombre =
+          data["nombre"]
+              ?.toString() ?? "";
 
-plan =
-    data["plan"]
-        ?.toString() ?? "free";
+      email =
+          data["email"]
+              ?.toString() ?? "";
 
-  return true;
-} else {
+      plan =
+          data["plan"]
+              ?.toString() ?? "free";
+
+      return true;
+
+    } else {
 
       error =
           data["message"] ??
@@ -96,9 +126,7 @@ plan =
       return false;
     }
 
-  } catch (e) {
-
-    print(e);
+  } catch (e, stackTrace) {
 
     error =
         "No se pudo conectar al servidor";
