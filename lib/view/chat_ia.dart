@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import '../viewmodel/ia_viewmodel.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 
 class ChatIAScreen extends StatefulWidget {
   final int idUsuario;
@@ -13,199 +11,290 @@ class ChatIAScreen extends StatefulWidget {
     required this.idUsuario,
     this.latitud,
     this.longitud,
-    
   });
 
   @override
-  State<ChatIAScreen> createState() =>
-      _ChatIAScreenState();
+  State<ChatIAScreen> createState() => _ChatIAScreenState();
 }
 
-class _ChatIAScreenState
-    extends State<ChatIAScreen> {
+class _ChatIAScreenState extends State<ChatIAScreen> {
+  final TextEditingController _controller = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  final IaViewModel _iaViewModel = IaViewModel();
 
-  final TextEditingController _controller =
-      TextEditingController();
-  
-  final ScrollController _scrollController =
-    ScrollController();
+  final List<Map<String, dynamic>> _mensajes = [];
 
-  final List<Map<String, String>> _mensajes =
-      [];
-    
-  bool _cargandoHistorial = true;
-
-  final List<Map<String, dynamic>> _historialConsultas = [];
-
-  final IaViewModel _iaViewModel =
-      IaViewModel();
-
+  bool _cargandoConversacion = false;
+  bool _mostrarPanelHistorial = false;
 
   @override
   void initState() {
     super.initState();
+    _iaViewModel.addListener(_actualizarUI);
 
-    print("=================================");
-    print("CHAT IA INICIADO");
-    print("Usuario: ${widget.idUsuario}");
-    print("Latitud: ${widget.latitud}");
-    print("Longitud: ${widget.longitud}");
-    print("=================================");
+    // Cada vez que se entra al asistente comienza un chat nuevo.
+    _iaViewModel.nuevoChat();
+  }
 
-    _iaViewModel.addListener(
-      _actualizarChat,
-    );
+  @override
+  void dispose() {
+    _iaViewModel.removeListener(_actualizarUI);
+    _iaViewModel.dispose();
+    _controller.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
 
-    _cargarHistorial();
+  void _actualizarUI() {
+    if (mounted) setState(() {});
   }
 
   // ============================================================
-  // CARGAR HISTORIAL
+  // NUEVO CHAT
   // ============================================================
 
-Future<void> _cargarHistorial() async {
-  if (mounted) {
+  void _nuevoChat() {
     setState(() {
-      _cargandoHistorial = true;
+      _mensajes.clear();
+      _cargandoConversacion = false;
+    });
+
+    _iaViewModel.nuevoChat();
+    _controller.clear();
+
+    if (_mostrarPanelHistorial) {
+      Navigator.pop(context);
+      _mostrarPanelHistorial = false;
+    }
+  }
+
+  // ============================================================
+  // ABRIR HISTORIAL
+  // ============================================================
+
+  Future<void> _abrirHistorial() async {
+    await _iaViewModel.cargarConversaciones(widget.idUsuario);
+
+    if (!mounted) return;
+
+    setState(() {
+      _mostrarPanelHistorial = true;
+    });
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _construirHistorial(),
+    ).whenComplete(() {
+      if (mounted) {
+        setState(() {
+          _mostrarPanelHistorial = false;
+        });
+      }
     });
   }
 
-  try {
-    final url = Uri.parse(
-      '${IaViewModel.baseUrl}/historial_ia.php?id_usuario=${widget.idUsuario}',
-    );
+  Widget _construirHistorial() {
+    final conversaciones = _iaViewModel.conversaciones;
 
-    debugPrint(">>> Cargando historial: $url");
+    return DraggableScrollableSheet(
+      initialChildSize: 0.82,
+      minChildSize: 0.45,
+      maxChildSize: 0.95,
+      expand: false,
+      builder: (context, scrollController) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(24),
+            ),
+          ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 4,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: Colors.blueAccent,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        "Conversaciones",
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
 
-    final response = await http.get(
-      url,
-      headers: {
-        'Accept': 'application/json',
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _nuevoChat();
+                    },
+                    icon: const Icon(Icons.add),
+                    label: const Text("Nuevo chat"),
+                  ),
+                ),
+              ),
+
+              const Divider(height: 1),
+
+              Expanded(
+                child: conversaciones.isEmpty
+                    ? const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(30),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.chat_bubble_outline,
+                                size: 55,
+                                color: Colors.grey,
+                              ),
+                              SizedBox(height: 15),
+                              Text(
+                                "Todavía no tienes conversaciones guardadas.",
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Colors.grey,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: scrollController,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
+                        itemCount: conversaciones.length,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(height: 3),
+                        itemBuilder: (context, index) {
+                          final conversacion = conversaciones[index];
+
+                          final int? id = int.tryParse(
+                            conversacion['id']?.toString() ?? '',
+                          );
+
+                          final titulo =
+                              conversacion['titulo']?.toString().trim() ??
+                                  'Conversación';
+
+                          final fecha =
+                              conversacion['fecha_ultima_consulta']
+                                      ?.toString() ??
+                                  '';
+
+                          return ListTile(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            leading: Container(
+                              padding: const EdgeInsets.all(9),
+                              decoration: BoxDecoration(
+                                color: Colors.blue.shade50,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                Icons.chat_bubble_outline,
+                                color: Colors.blue.shade700,
+                                size: 20,
+                              ),
+                            ),
+                            title: Text(
+                              titulo,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: fecha.isEmpty
+                                ? null
+                                : Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      fecha,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  ),
+                            trailing: const Icon(
+                              Icons.chevron_right,
+                              color: Colors.grey,
+                            ),
+                            onTap: id == null
+                                ? null
+                                : () async {
+                                    Navigator.pop(context);
+                                    await _cargarConversacion(id);
+                                  },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
       },
     );
+  }
 
-    debugPrint(
-      ">>> Historial HTTP: ${response.statusCode}",
+  // ============================================================
+  // CARGAR CONVERSACIÓN ANTERIOR
+  // ============================================================
+
+  Future<void> _cargarConversacion(int idConversacion) async {
+    setState(() {
+      _cargandoConversacion = true;
+      _mensajes.clear();
+    });
+
+    final mensajes = await _iaViewModel.cargarConversacion(
+      widget.idUsuario,
+      idConversacion,
     );
 
-    if (response.statusCode != 200) {
-      debugPrint(
-        ">>> Error HTTP: ${response.body}",
-      );
+    if (!mounted) return;
 
-      if (mounted) {
-        setState(() {
-          _cargandoHistorial = false;
-        });
-      }
+    final nuevos = <Map<String, dynamic>>[];
 
-      return;
-    }
+    for (final item in mensajes) {
+      final pregunta = item['pregunta']?.toString().trim() ?? '';
+      final respuesta = item['respuesta']?.toString().trim() ?? '';
+      final idRuta = item['id_ruta_recomendada']?.toString() ?? '';
+      final ruta = item['ruta_recomendada']?.toString().trim() ?? '';
 
-    final texto = utf8.decode(
-      response.bodyBytes,
-    );
-
-    final data = jsonDecode(texto);
-
-    if (data['success'] != true) {
-      debugPrint(
-        ">>> Error PHP: ${data['mensaje']}",
-      );
-
-      if (mounted) {
-        setState(() {
-          _cargandoHistorial = false;
-        });
-      }
-
-      return;
-    }
-
-    final historial = data['historial'];
-
-    if (historial is! List) {
-      debugPrint(
-        ">>> El historial no es una lista",
-      );
-
-      if (mounted) {
-        setState(() {
-          _cargandoHistorial = false;
-        });
-      }
-
-      return;
-    }
-
-    final nuevosMensajes =
-        <Map<String, String>>[];
-
-    final nuevasConsultas =
-        <Map<String, dynamic>>[];
-
-    for (final item in historial) {
-      if (item is! Map) {
-        continue;
-      }
-
-      final pregunta =
-          item['pregunta']
-                  ?.toString()
-                  .trim() ??
-              '';
-
-      final respuesta =
-          item['respuesta']
-                  ?.toString()
-                  .trim() ??
-              '';
-
-      final idRuta =
-          item['id_ruta_recomendada']
-              ?.toString() ??
-          '';
-
-      final nombreRuta =
-          item['ruta_recomendada']
-                  ?.toString()
-                  .trim() ??
-              '';
-
-      final tipo =
-          item['tipo_consulta']
-                  ?.toString()
-                  .trim() ??
-              '';
-
-      final fecha =
-          item['fecha_hora']
-                  ?.toString()
-                  .trim() ??
-              '';
-
-      final destino =
-          item['destino']
-                  ?.toString()
-                  .trim() ??
-              '';
-
-      // Guardar consulta completa
-      nuevasConsultas.add({
-        'id': item['id'],
-        'pregunta': pregunta,
-        'respuesta': respuesta,
-        'fecha_hora': fecha,
-        'destino': destino,
-        'id_ruta_recomendada':
-            item['id_ruta_recomendada'],
-        'ruta_recomendada': nombreRuta,
-        'tipo_consulta': tipo,
-      });
-
-      // Pregunta
       if (pregunta.isNotEmpty) {
-        nuevosMensajes.add({
+        nuevos.add({
           'tipo': 'usuario',
           'mensaje': pregunta,
           'idRuta': '',
@@ -213,472 +302,397 @@ Future<void> _cargarHistorial() async {
         });
       }
 
-      // Respuesta
       if (respuesta.isNotEmpty) {
-        nuevosMensajes.add({
+        nuevos.add({
           'tipo': 'ia',
           'mensaje': respuesta,
           'idRuta': idRuta,
-          'ruta': nombreRuta,
+          'ruta': ruta,
         });
       }
     }
 
-    if (!mounted) {
-      return;
-    }
-
     setState(() {
-      _historialConsultas.clear();
-      _historialConsultas.addAll(
-        nuevasConsultas,
-      );
-
-      _mensajes.clear();
-      _mensajes.addAll(
-        nuevosMensajes,
-      );
-
-      _cargandoHistorial = false;
-      _irAlFinal();
+      _mensajes
+        ..clear()
+        ..addAll(nuevos);
+      _cargandoConversacion = false;
     });
 
-    debugPrint(
-      ">>> Consultas encontradas: "
-      "${_historialConsultas.length}",
-    );
-
-    debugPrint(
-      ">>> Mensajes cargados: "
-      "${_mensajes.length}",
-    );
-
-  } catch (e, stackTrace) {
-    debugPrint(
-      ">>> ERROR CARGANDO HISTORIAL: $e",
-    );
-
-    debugPrint(
-      "$stackTrace",
-    );
-
-    if (mounted) {
-      setState(() {
-        _cargandoHistorial = false;
-      });
-    }
-  }
-}
-
-  // ============================================================
-  // ACTUALIZAR UI
-  // ============================================================
-
-  void _actualizarChat() {
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {});
-
-    print(">>> ViewModel notificó un cambio");
-    print(
-      ">>> Loading: "
-      "${_iaViewModel.loading}",
-    );
-    print(
-      ">>> Historial: "
-      "${_iaViewModel.historial.length}",
-    );
-    print(
-      ">>> Respuesta: "
-      "${_iaViewModel.respuesta}",
-    );
-    print(
-      ">>> Tipo: "
-      "${_iaViewModel.tipo}",
-    );
-    print(
-      ">>> Destino: "
-      "${_iaViewModel.destino}",
-    );
-    print(
-      ">>> Ruta recomendada: "
-      "${_iaViewModel.rutaRecomendada}",
-    );
-    print(
-      ">>> Horario próximo: "
-      "${_iaViewModel.horarioProximo}",
-    );
-    print(
-      ">>> Ocupación: "
-      "${_iaViewModel.ocupacion}",
-    );
-    print(
-      ">>> Rutas: "
-      "${_iaViewModel.rutas.length}",
-    );
+    _irAlFinal();
   }
 
-  @override
-  void dispose() {
-    _iaViewModel.removeListener(
-      _actualizarChat,
-    );
-
-    _iaViewModel.dispose();
-
-    _controller.dispose();
-    _scrollController.dispose();
-
-    super.dispose();
-  }
-
-  void _irAlFinal() {
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!_scrollController.hasClients) {
-      return;
-    }
-
-    _scrollController.animateTo(
-      _scrollController.position.maxScrollExtent,
-      duration: const Duration(
-        milliseconds: 300,
-      ),
-      curve: Curves.easeOut,
-    );
-  });
-}
-
   // ============================================================
-  // ENVIAR MENSAJE
+  // ENVIAR
   // ============================================================
 
   Future<void> _enviarMensaje() async {
-    final texto =
-        _controller.text.trim();
+    final texto = _controller.text.trim();
 
-    if (texto.isEmpty) {
+    if (texto.isEmpty || _iaViewModel.loading || _cargandoConversacion) {
       return;
     }
 
-    if (_iaViewModel.loading) {
-      return;
+    // Si es un chat nuevo, crear la conversación usando la primera pregunta.
+    if (_iaViewModel.idConversacionActual == null) {
+      final id = await _iaViewModel.crearConversacion(
+        widget.idUsuario,
+        texto,
+      );
+
+      if (!mounted) return;
+
+      if (id == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("No se pudo iniciar la conversación."),
+          ),
+        );
+        return;
+      }
     }
 
-    print("");
-    print("=================================");
-    print(">>> BOTÓN ENVIAR PRESIONADO");
-    print(">>> Pregunta: $texto");
-    print(
-      ">>> Usuario: "
-      "${widget.idUsuario}",
-    );
-    print(
-      ">>> Latitud: "
-      "${widget.latitud}",
-    );
-    print(
-      ">>> Longitud: "
-      "${widget.longitud}",
-    );
-    print("=================================");
+    final idConversacion = _iaViewModel.idConversacionActual;
 
-    // ==========================================================
-    // PREGUNTA DEL USUARIO
-    // ==========================================================
+    if (idConversacion == null) return;
 
     setState(() {
       _mensajes.add({
-        "tipo": "usuario",
-        "mensaje": texto,
+        'tipo': 'usuario',
+        'mensaje': texto,
+        'idRuta': '',
+        'ruta': '',
       });
     });
 
     _controller.clear();
     _irAlFinal();
 
-    // ==========================================================
-    // MENSAJE TEMPORAL
-    // ==========================================================
+    await _iaViewModel.enviarPregunta(
+      widget.idUsuario,
+      texto,
+      widget.latitud,
+      widget.longitud,
+      idConversacion,
+    );
+
+    if (!mounted) return;
 
     setState(() {
       _mensajes.add({
-        "tipo": "ia",
-        "mensaje":
-            "Estoy procesando tu consulta...",
+        'tipo': 'ia',
+        'mensaje': _iaViewModel.respuesta.trim().isEmpty
+            ? 'No se obtuvo una respuesta.'
+            : _iaViewModel.respuesta.trim(),
+        'idRuta': _iaViewModel.idRutaRecomendada?.toString() ?? '',
+        'ruta': _iaViewModel.rutaRecomendada.trim(),
       });
     });
 
-    try {
-      await _iaViewModel.enviarPregunta(
-        widget.idUsuario,
-        texto,
-        widget.latitud,
-        widget.longitud,
-      );
-
-      if (!mounted) {
-        return;
-      }
-
-      // ========================================================
-      // ELIMINAR MENSAJE TEMPORAL
-      // ========================================================
-
-      setState(() {
-        _mensajes.removeWhere(
-          (mensaje) =>
-              mensaje["tipo"] == "ia" &&
-              mensaje["mensaje"] ==
-                  "Estoy procesando tu consulta...",
-        );
-      });
-
-      // ========================================================
-      // AGREGAR RESPUESTA
-      // ========================================================
-
-      final respuesta =
-          _iaViewModel.respuesta.trim();
-
-      final idRuta =
-    _iaViewModel.idRutaRecomendada;
-
-final nombreRuta =
-    _iaViewModel.rutaRecomendada.trim();
-
-setState(() {
-  _mensajes.add({
-    "tipo": "ia",
-    "mensaje":
-        respuesta.isEmpty
-            ? "No se obtuvo una respuesta."
-            : respuesta,
-    "idRuta":
-        idRuta?.toString() ?? "",
-    "ruta":
-        nombreRuta,
-  });
-
-  _irAlFinal();
-});
-
-      print(
-        ">>> Respuesta agregada al chat",
-      );
-    } catch (e) {
-      print("=================================");
-      print(">>> ERROR EN CHAT IA");
-      print(">>> $e");
-      print("=================================");
-
-      if (!mounted) {
-        return;
-      }
-
-      setState(() {
-        _mensajes.removeWhere(
-          (mensaje) =>
-              mensaje["tipo"] == "ia" &&
-              mensaje["mensaje"] ==
-                  "Estoy procesando tu consulta...",
-        );
-
-        _mensajes.add({
-          "tipo": "ia",
-          "mensaje":
-              "Ocurrió un error al procesar tu consulta.",
-        });
-      });
-    }
+    _irAlFinal();
   }
 
   // ============================================================
-  // INFORMACIÓN ESTRUCTURADA
+  // MAPA
   // ============================================================
 
-  Widget _construirInformacionConsulta() {
-    final bool tieneRuta =
-        _iaViewModel.rutaRecomendada
-            .trim()
-            .isNotEmpty;
+  void _mostrarRutaEnMapa(int idRuta, String nombreRuta) {
+    Navigator.pop(
+      context,
+      {
+        'mostrarRuta': true,
+        'idRuta': idRuta,
+        'nombreRuta': nombreRuta,
+      },
+    );
+  }
 
-    final bool tieneHorario =
-        _iaViewModel.horarioProximo
-            .trim()
-            .isNotEmpty;
+  // ============================================================
+  // SCROLL
+  // ============================================================
 
-    final bool tieneOcupacion =
-        _iaViewModel.ocupacion
-            .trim()
-            .isNotEmpty;
+  void _irAlFinal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) return;
 
-    final bool tieneDestino =
-        _iaViewModel.destino
-            .trim()
-            .isNotEmpty;
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    });
+  }
 
-    final bool tieneRutas =
-        _iaViewModel.rutas.isNotEmpty;
+  // ============================================================
+  // CARD DE RUTA
+  // ============================================================
 
-    if (
-      !tieneRuta &&
-      !tieneHorario &&
-      !tieneOcupacion &&
-      !tieneDestino &&
-      !tieneRutas
-    ) {
+  Widget _construirCardRuta({
+    required int idRuta,
+    required String nombreRuta,
+    bool recomendada = true,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _mostrarRutaEnMapa(
+            idRuta,
+            nombreRuta.isEmpty ? 'Ruta' : nombreRuta,
+          ),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: Colors.blue.shade100,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.shade50,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.directions_bus,
+                    color: Colors.blue.shade700,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              nombreRuta.isEmpty ? 'Ruta' : nombreRuta,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                          if (recomendada)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.green.shade50,
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Text(
+                                'RECOMENDADA',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.green.shade700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.map_outlined,
+                            size: 15,
+                            color: Colors.blue.shade600,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Toca para marcar la ruta en el mapa',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.blue.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.chevron_right,
+                  color: Colors.blueAccent,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // RESUMEN ACTUAL
+  // ============================================================
+
+  Widget _construirResumen() {
+    final tieneRuta = _iaViewModel.idRutaRecomendada != null;
+    final tieneDestino = _iaViewModel.destino.trim().isNotEmpty;
+    final tieneHorario = _iaViewModel.horarioProximo.trim().isNotEmpty;
+    final tieneOcupacion = _iaViewModel.ocupacion.trim().isNotEmpty;
+
+    if (!tieneRuta &&
+        !tieneDestino &&
+        !tieneHorario &&
+        !tieneOcupacion) {
       return const SizedBox.shrink();
     }
 
+    // Solo la recomendada para una consulta normal.
+    // Las alternativas aparecen solamente si el tipo es RUTA_ALTERNATIVA.
+    final tipo = _iaViewModel.tipo.trim().toUpperCase();
+    final mostrarAlternativas =
+        tipo == 'RUTA_ALTERNATIVA' || tipo.contains('ALTERNATIVA');
+
     return Container(
-      margin:
-          const EdgeInsets.fromLTRB(
-        12,
-        4,
-        12,
-        8,
-      ),
-      padding:
-          const EdgeInsets.all(14),
+      margin: const EdgeInsets.fromLTRB(12, 5, 12, 12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.blue.shade50,
-        borderRadius:
-            BorderRadius.circular(16),
-        border: Border.all(
-          color: Colors.blue.shade100,
-        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.blue.shade100),
       ),
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Icon(
                 Icons.info_outline,
-                color:
-                    Colors.blue.shade700,
+                color: Colors.blue.shade700,
               ),
               const SizedBox(width: 8),
               Text(
-                "Información del transporte",
+                'Resumen',
                 style: TextStyle(
                   fontSize: 16,
-                  fontWeight:
-                      FontWeight.bold,
-                  color:
-                      Colors.blue.shade800,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.blue.shade800,
                 ),
               ),
             ],
           ),
-
           const SizedBox(height: 12),
 
           if (tieneDestino)
-            _datoConsulta(
+            _datoResumen(
               Icons.location_on,
-              "Destino",
+              'Destino',
               _iaViewModel.destino,
             ),
 
-          if (tieneRuta)
-            _datoConsulta(
-              Icons.directions_bus,
-              "Ruta recomendada",
-              _iaViewModel.rutaRecomendada,
-            ),
-
           if (tieneHorario)
-            _datoConsulta(
+            _datoResumen(
               Icons.access_time,
-              "Próximo horario",
+              'Próximo horario',
               _iaViewModel.horarioProximo,
             ),
 
           if (tieneOcupacion)
-            _datoConsulta(
+            _datoResumen(
               Icons.people,
-              "Ocupación",
+              'Ocupación',
               _iaViewModel.ocupacion,
             ),
 
-          if (tieneRutas) ...[
-            const SizedBox(height: 8),
-
+          if (tieneRuta) ...[
+            const SizedBox(height: 4),
             Text(
-              "Rutas encontradas",
+              mostrarAlternativas
+                  ? 'Opciones de ruta'
+                  : 'Ruta recomendada',
               style: TextStyle(
-                fontWeight:
-                    FontWeight.bold,
-                color:
-                    Colors.blue.shade800,
+                fontWeight: FontWeight.bold,
+                color: Colors.blue.shade800,
               ),
             ),
-
-            const SizedBox(height: 6),
-
-            ..._iaViewModel.rutas.map(
-              (ruta) =>
-                  _construirRuta(ruta),
+            _construirCardRuta(
+              idRuta: _iaViewModel.idRutaRecomendada!,
+              nombreRuta: _iaViewModel.rutaRecomendada,
+              recomendada: true,
             ),
+
+            if (mostrarAlternativas)
+              ..._iaViewModel.rutas
+                  .whereType<Map>()
+                  .where((ruta) {
+                    final id = int.tryParse(
+                      ruta['id']?.toString() ??
+                          ruta['id_ruta']?.toString() ??
+                          '',
+                    );
+                    return id != null && id != _iaViewModel.idRutaRecomendada;
+                  })
+                  .map((ruta) {
+                    final id = int.tryParse(
+                      ruta['id']?.toString() ??
+                          ruta['id_ruta']?.toString() ??
+                          '',
+                    );
+                    final nombre =
+                        ruta['nombre']?.toString() ??
+                            ruta['nombre_ruta']?.toString() ??
+                            'Ruta';
+
+                    if (id == null) return const SizedBox.shrink();
+
+                    return _construirCardRuta(
+                      idRuta: id,
+                      nombreRuta: nombre,
+                      recomendada: false,
+                    );
+                  }),
           ],
         ],
       ),
     );
   }
 
-  // ============================================================
-  // DATO
-  // ============================================================
-
-  Widget _datoConsulta(
+  Widget _datoResumen(
     IconData icono,
     String titulo,
     String valor,
   ) {
     return Padding(
-      padding:
-          const EdgeInsets.only(
-        bottom: 9,
-      ),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             icono,
-            size: 20,
-            color:
-                Colors.blue.shade700,
+            size: 19,
+            color: Colors.blue.shade700,
           ),
-
           const SizedBox(width: 8),
-
           Expanded(
             child: RichText(
               text: TextSpan(
-                style:
-                    const TextStyle(
-                  color:
-                      Colors.black87,
+                style: const TextStyle(
+                  color: Colors.black87,
                   fontSize: 14,
                 ),
                 children: [
                   TextSpan(
-                    text:
-                        "$titulo: ",
-                    style:
-                        const TextStyle(
-                      fontWeight:
-                          FontWeight.bold,
+                    text: '$titulo: ',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                  TextSpan(
-                    text: valor,
-                  ),
+                  TextSpan(text: valor),
                 ],
               ),
             ),
@@ -689,866 +703,57 @@ setState(() {
   }
 
   // ============================================================
-  // RUTA
+  // MENSAJE
   // ============================================================
 
-  Widget _construirRuta(
-    dynamic ruta,
-  ) {
-    if (ruta is Map) {
-      final nombre =
-          ruta["nombre"]
-                  ?.toString() ??
-              ruta["nombre_ruta"]
-                  ?.toString() ??
-              ruta["ruta"]
-                  ?.toString() ??
-              "Ruta";
-
-      final id =
-          ruta["id"]
-                  ?.toString() ??
-              ruta["id_ruta"]
-                  ?.toString() ??
-              "";
-
-      final descripcion =
-          ruta["descripcion"]
-                  ?.toString() ??
-              "";
-
-      return Container(
-        margin:
-            const EdgeInsets.only(
-          top: 6,
-        ),
-        padding:
-            const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius:
-              BorderRadius.circular(10),
-        ),
-        child: Row(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
-          children: [
-            const Icon(
-              Icons.directions_bus,
-              size: 20,
-            ),
-
-            const SizedBox(width: 8),
-
-            Expanded(
-              child: Column(
-                crossAxisAlignment:
-                    CrossAxisAlignment
-                        .start,
-                children: [
-                  Text(
-                    nombre,
-                    style:
-                        const TextStyle(
-                      fontWeight:
-                          FontWeight.bold,
-                    ),
-                  ),
-
-                  if (id.isNotEmpty)
-                    Text(
-                      "ID: $id",
-                      style:
-                          TextStyle(
-                        fontSize: 12,
-                        color: Colors
-                            .grey
-                            .shade600,
-                      ),
-                    ),
-
-                  if (
-                    descripcion
-                        .isNotEmpty
-                  )
-                    Padding(
-                      padding:
-                          const EdgeInsets
-                              .only(
-                        top: 3,
-                      ),
-                      child: Text(
-                        descripcion,
-                        style:
-                            const TextStyle(
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    return Container(
-      margin:
-          const EdgeInsets.only(
-        top: 6,
-      ),
-      padding:
-          const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius:
-            BorderRadius.circular(10),
-      ),
-      child: Text(
-        ruta.toString(),
-      ),
+  Widget _construirMensaje(Map<String, dynamic> mensaje) {
+    final esUsuario = mensaje['tipo'] == 'usuario';
+    final idRuta = int.tryParse(
+      mensaje['idRuta']?.toString() ?? '',
     );
-  }
-
-  // ============================================================
-  // LIMPIAR CHAT VISUAL
-  // ============================================================
-
-  void _limpiarChat() {
-    setState(() {
-      _mensajes.clear();
-    });
-
-    _iaViewModel
-        .limpiarRespuesta();
-  }
-
-  // ============================================================
-// MOSTRAR HISTORIAL
-// ============================================================
-
-void _mostrarHistorial() {
-  showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (context) {
-      return DraggableScrollableSheet(
-        initialChildSize: 0.75,
-        minChildSize: 0.40,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (
-          context,
-          scrollController,
-        ) {
-          final historial =
-              _historialConsultas;
-
-          return Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(
-                top: Radius.circular(25),
-              ),
-            ),
-            child: Column(
-              children: [
-                // ==================================================
-                // ENCABEZADO
-                // ==================================================
-
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    20,
-                    15,
-                    10,
-                    10,
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.history,
-                        color: Colors.blueAccent,
-                      ),
-
-                      const SizedBox(width: 10),
-
-                      Expanded(
-                        child: Text(
-                          "Historial de consultas "
-                          "(${historial.length})",
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-
-                      IconButton(
-                        icon: const Icon(
-                          Icons.close,
-                        ),
-                        onPressed: () {
-                          Navigator.pop(context);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-
-                const Divider(height: 1),
-
-                // ==================================================
-                // HISTORIAL
-                // ==================================================
-
-                Expanded(
-                  child: historial.isEmpty
-                      ? const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(30),
-                            child: Column(
-                              mainAxisAlignment:
-                                  MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.history,
-                                  size: 55,
-                                  color: Colors.grey,
-                                ),
-
-                                SizedBox(height: 15),
-
-                                Text(
-                                  "No tienes consultas anteriores.",
-                                  textAlign:
-                                      TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    color: Colors.grey,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : ListView.builder(
-                          controller:
-                              scrollController,
-                          padding:
-                              const EdgeInsets.all(12),
-                          itemCount:
-                              historial.length,
-                          itemBuilder:
-                              (context, index) {
-                            final consulta =
-                                historial[index];
-
-                            final pregunta =
-                                consulta['pregunta']
-                                        ?.toString()
-                                        .trim() ??
-                                    '';
-
-                            final respuesta =
-                                consulta['respuesta']
-                                        ?.toString()
-                                        .trim() ??
-                                    '';
-
-                            final tipo =
-                                consulta['tipo_consulta']
-                                        ?.toString()
-                                        .trim() ??
-                                    '';
-
-                            final fecha =
-                                consulta['fecha_hora']
-                                        ?.toString()
-                                        .trim() ??
-                                    '';
-
-                            final destino =
-                                consulta['destino']
-                                        ?.toString()
-                                        .trim() ??
-                                    '';
-
-                            final idRuta =
-                                int.tryParse(
-                              consulta[
-                                      'id_ruta_recomendada']
-                                  ?.toString() ??
-                                  '',
-                            );
-
-                            final nombreRuta =
-                                consulta[
-                                        'ruta_recomendada']
-                                    ?.toString()
-                                    .trim() ??
-                                '';
-
-                            return Card(
-                              margin:
-                                  const EdgeInsets.only(
-                                bottom: 12,
-                              ),
-                              elevation: 2,
-                              shape:
-                                  RoundedRectangleBorder(
-                                borderRadius:
-                                    BorderRadius.circular(
-                                  15,
-                                ),
-                              ),
-                              child: Padding(
-                                padding:
-                                    const EdgeInsets.all(
-                                  14,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
-                                  children: [
-                                    // ==================================
-                                    // PREGUNTA
-                                    // ==================================
-
-                                    Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Container(
-                                          padding:
-                                              const EdgeInsets.all(
-                                            7,
-                                          ),
-                                          decoration:
-                                              BoxDecoration(
-                                            color: Colors
-                                                .blueAccent
-                                                .withOpacity(
-                                              0.10,
-                                            ),
-                                            shape:
-                                                BoxShape.circle,
-                                          ),
-                                          child:
-                                              const Icon(
-                                            Icons.person,
-                                            size: 18,
-                                            color:
-                                                Colors.blueAccent,
-                                          ),
-                                        ),
-
-                                        const SizedBox(
-                                          width: 10,
-                                        ),
-
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment
-                                                    .start,
-                                            children: [
-                                              const Text(
-                                                "Tu pregunta",
-                                                style:
-                                                    TextStyle(
-                                                  fontSize: 12,
-                                                  color:
-                                                      Colors.grey,
-                                                  fontWeight:
-                                                      FontWeight.bold,
-                                                ),
-                                              ),
-
-                                              const SizedBox(
-                                                height: 3,
-                                              ),
-
-                                              Text(
-                                                pregunta.isEmpty
-                                                    ? "Sin pregunta"
-                                                    : pregunta,
-                                                style:
-                                                    const TextStyle(
-                                                  fontWeight:
-                                                      FontWeight.bold,
-                                                  fontSize: 15,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-
-                                    const SizedBox(
-                                      height: 12,
-                                    ),
-
-                                    // ==================================
-                                    // RESPUESTA IA
-                                    // ==================================
-
-                                    Container(
-                                      padding:
-                                          const EdgeInsets.all(
-                                        11,
-                                      ),
-                                      decoration:
-                                          BoxDecoration(
-                                        color: Colors
-                                            .blue
-                                            .shade50,
-                                        borderRadius:
-                                            BorderRadius.circular(
-                                          12,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Icon(
-                                            Icons.auto_awesome,
-                                            size: 19,
-                                            color:
-                                                Colors.blueAccent,
-                                          ),
-
-                                          const SizedBox(
-                                            width: 8,
-                                          ),
-
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment
-                                                      .start,
-                                              children: [
-                                                const Text(
-                                                  "Asistente IA",
-                                                  style:
-                                                      TextStyle(
-                                                    fontSize: 12,
-                                                    color:
-                                                        Colors.blueAccent,
-                                                    fontWeight:
-                                                        FontWeight.bold,
-                                                  ),
-                                                ),
-
-                                                const SizedBox(
-                                                  height: 4,
-                                                ),
-
-                                                Text(
-                                                  respuesta.isEmpty
-                                                      ? "Sin respuesta"
-                                                      : respuesta,
-                                                  style:
-                                                      const TextStyle(
-                                                    fontSize: 14,
-                                                    color:
-                                                        Colors.black87,
-                                                    height: 1.4,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-
-                                    // ==================================
-                                    // DESTINO
-                                    // ==================================
-
-                                    if (destino.isNotEmpty)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(
-                                          top: 10,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            Icon(
-                                              Icons
-                                                  .location_on_outlined,
-                                              size: 17,
-                                              color: Colors
-                                                  .grey
-                                                  .shade700,
-                                            ),
-
-                                            const SizedBox(
-                                              width: 6,
-                                            ),
-
-                                            Expanded(
-                                              child: Text(
-                                                "Destino: $destino",
-                                                style:
-                                                    const TextStyle(
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-
-                                    // ==================================
-                                    // RUTA
-                                    // ==================================
-
-                                    if (idRuta != null)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(
-                                          top: 10,
-                                        ),
-                                        child: OutlinedButton.icon(
-                                          onPressed: () {
-                                            Navigator.pop(
-                                              context,
-                                            );
-
-                                            _mostrarRutaEnMapa(
-                                              idRuta,
-                                              nombreRuta.isEmpty
-                                                  ? "Ruta"
-                                                  : nombreRuta,
-                                            );
-                                          },
-                                          icon:
-                                              const Icon(
-                                            Icons
-                                                .map_outlined,
-                                            size: 18,
-                                          ),
-                                          label:
-                                              Text(
-                                            nombreRuta.isEmpty
-                                                ? "Mostrar ruta"
-                                                : "Mostrar $nombreRuta",
-                                          ),
-                                          style:
-                                              OutlinedButton.styleFrom(
-                                            foregroundColor:
-                                                Colors.blueAccent,
-                                            side:
-                                                const BorderSide(
-                                              color:
-                                                  Colors.blueAccent,
-                                            ),
-                                            shape:
-                                                RoundedRectangleBorder(
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                10,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-
-                                    // ==================================
-                                    // INFORMACIÓN
-                                    // ==================================
-
-                                    if (tipo.isNotEmpty ||
-                                        fecha.isNotEmpty)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(
-                                          top: 10,
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            if (tipo.isNotEmpty)
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets
-                                                        .symmetric(
-                                                  horizontal: 8,
-                                                  vertical: 4,
-                                                ),
-                                                decoration:
-                                                    BoxDecoration(
-                                                  color: Colors
-                                                      .blue
-                                                      .shade50,
-                                                  borderRadius:
-                                                      BorderRadius
-                                                          .circular(
-                                                    8,
-                                                  ),
-                                                ),
-                                                child:
-                                                    Text(
-                                                  tipo,
-                                                  style:
-                                                      TextStyle(
-                                                    fontSize: 11,
-                                                    color: Colors
-                                                        .blue
-                                                        .shade700,
-                                                  ),
-                                                ),
-                                              ),
-
-                                            const Spacer(),
-
-                                            if (fecha.isNotEmpty)
-                                              Text(
-                                                fecha,
-                                                style:
-                                                    TextStyle(
-                                                  fontSize: 11,
-                                                  color: Colors
-                                                      .grey
-                                                      .shade600,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          );
-        },
-      );
-    },
-  );
-}
-
-void _mostrarRutaEnMapa(
-  int idRuta,
-  String nombreRuta,
-) {
-  Navigator.pop(
-    context,
-    {
-      "mostrarRuta": true,
-      "idRuta": idRuta,
-      "nombreRuta": nombreRuta,
-    },
-  );
-}
-
-  // ============================================================
-  // BUILD
-  // ============================================================
-
-  @override
-Widget build(BuildContext context) {
-  return Scaffold(
-    appBar: AppBar(
-      title: const Row(
-        children: [
-          Icon(Icons.auto_awesome),
-          SizedBox(width: 8),
-          Text("Asistente IA"),
-        ],
-      ),
-      backgroundColor: Colors.blueAccent,
-      foregroundColor: Colors.white,
-      actions: [
-        if (_mensajes.isNotEmpty)
-          IconButton(
-            icon: const Icon(Icons.delete_outline),
-            tooltip: "Limpiar conversación",
-            onPressed: _limpiarChat,
-          ),
-          IconButton(
-  icon: const Icon(Icons.history),
-  tooltip: "Ver historial",
-  onPressed: () async {
-    await _cargarHistorial();
-
-    if (!mounted) {
-      return;
-    }
-
-    _mostrarHistorial();
-  },
-),
-      ],
-    ),
-
-    body: SafeArea(
-      child: Column(
-        children: [
-          // ======================================================
-          // ÁREA DESPLAZABLE
-          // ======================================================
-
-          Expanded(
-            child: _cargandoHistorial
-                ? const Center(
-                    child: CircularProgressIndicator(),
-                  )
-                : _mensajes.isEmpty
-                    ? const Center(
-                        child: SingleChildScrollView(
-                          padding: EdgeInsets.all(25),
-                          child: Text(
-                            "Hola 👋\n\n"
-                            "Soy tu asistente de transporte.\n\n"
-                            "Puedes preguntarme cosas como:\n\n"
-                            "• ¿Qué bus me lleva al centro?\n"
-                            "• ¿Cuál es la parada más cercana?\n"
-                            "• ¿A qué hora pasa el próximo bus?\n"
-                            "• ¿Hay una ruta alternativa?\n"
-                            "• ¿Qué línea pasa por el hospital?",
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 16,
-                            ),
-                          ),
-                        ),
-                      )
-                    : ListView(
-                        controller: _scrollController,
-                        padding: const EdgeInsets.all(12),
-                        children: [
-                          // ==================================================
-                          // MENSAJES
-                          // ==================================================
-
-                          ..._mensajes.asMap().entries.map(
-  (entry) {
-    final int index = entry.key;
-    final mensaje = entry.value;
-
-    final bool esUsuario =
-        mensaje["tipo"] == "usuario";
-
-    final int? idRutaMensaje =
-        int.tryParse(
-      mensaje["idRuta"] ?? "",
-    );
-
-    final String nombreRuta =
-        mensaje["ruta"]?.trim() ?? "";
-
-    final bool tieneRuta =
-        !esUsuario &&
-        idRutaMensaje != null;
+    final nombreRuta = mensaje['ruta']?.toString().trim() ?? '';
 
     return Align(
       alignment: esUsuario
           ? Alignment.centerRight
           : Alignment.centerLeft,
       child: Container(
-        margin: const EdgeInsets.only(
-          bottom: 10,
-        ),
+        margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(12),
         constraints: BoxConstraints(
-          maxWidth:
-              MediaQuery.of(context)
-                      .size
-                      .width *
-                  0.80,
+          maxWidth: MediaQuery.of(context).size.width * 0.82,
         ),
         decoration: BoxDecoration(
-          color: esUsuario
-              ? Colors.blueAccent
-              : Colors.white,
-          borderRadius:
-              BorderRadius.only(
-            topLeft:
-                const Radius.circular(18),
-            topRight:
-                const Radius.circular(18),
-            bottomLeft:
-                Radius.circular(
-              esUsuario ? 18 : 4,
-            ),
-            bottomRight:
-                Radius.circular(
-              esUsuario ? 4 : 18,
-            ),
+          color: esUsuario ? Colors.blueAccent : Colors.white,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(18),
+            topRight: const Radius.circular(18),
+            bottomLeft: Radius.circular(esUsuario ? 18 : 4),
+            bottomRight: Radius.circular(esUsuario ? 4 : 18),
           ),
-          border: !esUsuario
-              ? Border.all(
-                  color:
-                      Colors.blue.shade100,
-                )
-              : null,
-          boxShadow: !esUsuario
-              ? [
-                  BoxShadow(
-                    color: Colors.black
-                        .withOpacity(0.05),
-                    blurRadius: 6,
-                    offset:
-                        const Offset(0, 2),
-                  ),
-                ]
-              : null,
+          border: esUsuario
+              ? null
+              : Border.all(color: Colors.blue.shade100),
         ),
         child: Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // ==================================================
-            // MENSAJE
-            // ==================================================
-
             Row(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (!esUsuario) ...[
-                  Container(
-                    padding:
-                        const EdgeInsets.all(5),
-                    decoration:
-                        BoxDecoration(
-                      color: Colors.blueAccent
-                          .withOpacity(0.12),
-                      shape:
-                          BoxShape.circle,
-                    ),
-                    child:
-                        const Icon(
-                      Icons.auto_awesome,
-                      size: 17,
-                      color:
-                          Colors.blueAccent,
-                    ),
+                  const Icon(
+                    Icons.auto_awesome,
+                    size: 17,
+                    color: Colors.blueAccent,
                   ),
-
-                  const SizedBox(
-                    width: 8,
-                  ),
+                  const SizedBox(width: 8),
                 ],
-
                 Expanded(
                   child: Text(
-                    mensaje["mensaje"] ??
-                        "",
+                    mensaje['mensaje']?.toString() ?? '',
                     style: TextStyle(
-                      color: esUsuario
-                          ? Colors.white
-                          : Colors.black87,
+                      color: esUsuario ? Colors.white : Colors.black87,
                       fontSize: 15,
                       height: 1.4,
                     ),
@@ -1557,216 +762,235 @@ Widget build(BuildContext context) {
               ],
             ),
 
-            // ==================================================
-            // MOSTRAR RUTA
-            // ==================================================
-
-            if (tieneRuta)
-              Padding(
-                padding:
-                    const EdgeInsets.only(
-                  top: 12,
-                ),
-                child: SizedBox(
-                  width:
-                      double.infinity,
-                  child:
-                      OutlinedButton.icon(
-                    onPressed: () {
-                      _mostrarRutaEnMapa(
-                        idRutaMensaje!,
-                        nombreRuta.isEmpty
-                            ? "Ruta"
-                            : nombreRuta,
-                      );
-                    },
-                    icon: const Icon(
-                      Icons.map_outlined,
-                      size: 19,
-                    ),
-                    label: const Text(
-                      "Mostrar ruta",
-                    ),
-                    style:
-                        OutlinedButton.styleFrom(
-                      foregroundColor:
-                          Colors.blueAccent,
-                      side:
-                          const BorderSide(
-                        color:
-                            Colors.blueAccent,
-                      ),
-                      shape:
-                          RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius
-                                .circular(
-                          12,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+            // En conversaciones antiguas no tenemos el resumen completo,
+            // pero sí podemos hacer clic en la ruta guardada.
+            if (!esUsuario && idRuta != null)
+              _construirCardRuta(
+                idRuta: idRuta,
+                nombreRuta: nombreRuta,
               ),
           ],
         ),
       ),
     );
-  },
-),
+  }
 
-                          // ==================================================
-                          // INFORMACIÓN ESTRUCTURADA
-                          // ==================================================
+  // ============================================================
+  // BUILD
+  // ============================================================
 
-                          if (!_iaViewModel.loading &&
-                              !_cargandoHistorial)
-                            _construirInformacionConsulta(),
+  @override
+  Widget build(BuildContext context) {
+    final esNuevoChat = _iaViewModel.idConversacionActual == null;
 
-                          // ==================================================
-                          // CARGANDO
-                          // ==================================================
-
-                          if (_iaViewModel.loading)
-                            const Padding(
-                              padding: EdgeInsets.only(
-                                left: 5,
-                                right: 5,
-                                bottom: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child:
-                                        CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
-                                  SizedBox(width: 10),
-                                  Text(
-                                    "Procesando consulta...",
-                                    style: TextStyle(
-                                      color: Colors.grey,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.blueAccent,
+        foregroundColor: Colors.white,
+        title: Row(
+          children: [
+            const Icon(Icons.auto_awesome),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                esNuevoChat
+                    ? 'Asistente IA'
+                    : _iaViewModel.tituloConversacionActual,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history),
+            tooltip: 'Conversaciones',
+            onPressed: _iaViewModel.loading
+                ? null
+                : _abrirHistorial,
           ),
-
-          // ======================================================
-          // CAMPO DE TEXTO
-          // ======================================================
-
-          Container(
-            padding: const EdgeInsets.fromLTRB(
-              10,
-              8,
-              10,
-              10,
-            ),
-            decoration: BoxDecoration(
-              color: Theme.of(context)
-                  .scaffoldBackgroundColor,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.08),
-                  blurRadius: 5,
-                  offset: const Offset(0, -2),
-                ),
-              ],
-            ),
-            child: Row(
-              crossAxisAlignment:
-                  CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    enabled:
-                        !_iaViewModel.loading &&
-                        !_iaViewModel.cargandoHistorial,
-                    textInputAction: TextInputAction.send,
-                    minLines: 1,
-                    maxLines: 4,
-
-                    onSubmitted: (_) {
-                      if (!_iaViewModel.loading &&
-                          !_cargandoHistorial) {
-                        _enviarMensaje();
-                      }
-                    },
-
-                    decoration: InputDecoration(
-                      hintText:
-                          "Escribe tu pregunta...",
-
-                      border: OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(25),
-                      ),
-
-                      enabledBorder:
-                          OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(25),
-                        borderSide: BorderSide(
-                          color: Colors.grey.shade400,
-                        ),
-                      ),
-
-                      focusedBorder:
-                          OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(25),
-                        borderSide:
-                            const BorderSide(
-                          color: Colors.blueAccent,
-                          width: 2,
-                        ),
-                      ),
-
-                      contentPadding:
-                          const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 12,
-                      ),
-                    ),
-                  ),
-                ),
-
-                const SizedBox(width: 8),
-
-                FloatingActionButton(
-                  mini: true,
-                  onPressed:
-                      _iaViewModel.loading ||
-                              _cargandoHistorial
-                          ? null
-                          : _enviarMensaje,
-
-                  child: _iaViewModel.loading
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child:
-                              CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.send),
-                ),
-              ],
-            ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            tooltip: 'Nuevo chat',
+            onPressed: _iaViewModel.loading ? null : _nuevoChat,
           ),
         ],
       ),
-    ),
-  );
-}
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: _cargandoConversacion
+                  ? const Center(
+                      child: CircularProgressIndicator(),
+                    )
+                  : _mensajes.isEmpty
+                      ? _construirInicio()
+                      : ListView(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+                          children: [
+                            ..._mensajes.map(_construirMensaje),
+
+                            if (_iaViewModel.loading)
+                              const Padding(
+                                padding: EdgeInsets.fromLTRB(5, 5, 5, 12),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text(
+                                      'Procesando consulta...',
+                                      style: TextStyle(color: Colors.grey),
+                                    ),
+                                  ],
+                                ),
+                              ),
+
+                            if (!_iaViewModel.loading)
+                              _construirResumen(),
+                          ],
+                        ),
+            ),
+            _construirEntrada(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _construirInicio() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.blue.shade50,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.auto_awesome,
+                size: 38,
+                color: Colors.blueAccent,
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Hola 👋',
+              style: TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Soy tu asistente de transporte.\n\n'
+              'Pregúntame por rutas, horarios, paradas o alternativas.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.5,
+                color: Colors.black54,
+              ),
+            ),
+            const SizedBox(height: 22),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                _sugerencia('¿Qué bus me lleva al centro?'),
+                _sugerencia('¿Cuál es la parada más cercana?'),
+                _sugerencia('¿A qué hora pasa el próximo bus?'),
+                _sugerencia('¿Hay una ruta alternativa?'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sugerencia(String texto) {
+    return ActionChip(
+      label: Text(texto),
+      onPressed: () {
+        _controller.text = texto;
+        _controller.selection = TextSelection.fromPosition(
+          TextPosition(offset: _controller.text.length),
+        );
+      },
+    );
+  }
+
+  Widget _construirEntrada() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 5,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _controller,
+              enabled:
+                  !_iaViewModel.loading && !_cargandoConversacion,
+              textInputAction: TextInputAction.send,
+              minLines: 1,
+              maxLines: 4,
+              onSubmitted: (_) => _enviarMensaje(),
+              decoration: InputDecoration(
+                hintText: 'Escribe tu pregunta...',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(25),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FloatingActionButton(
+            mini: true,
+            onPressed:
+                _iaViewModel.loading || _cargandoConversacion
+                    ? null
+                    : _enviarMensaje,
+            child: _iaViewModel.loading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.send),
+          ),
+        ],
+      ),
+    );
+  }
 }
